@@ -506,19 +506,25 @@ UPANEL_ADMIN_PASS=""
 UHM_ADMIN_PASS=""
 
 gen_rand_pass() {
-  local p=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' < /dev/urandom | head -c 16 2>/dev/null || true)
-  if [ -z "$p" ] || [ ${#p} -lt 16 ]; then
-    p=$(openssl rand -base64 24 | LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' | head -c 16)
-  fi
-  echo "$p"
+  local p=""
+  p=$(node -e '
+    const c = require("crypto");
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^&*";
+    const b = c.randomBytes(16);
+    let out = "";
+    for (let i = 0; i < 16; i++) out += chars[b[i] % chars.length];
+    process.stdout.write(out);
+  ' 2>/dev/null || true)
+  while [ "${#p}" -lt 16 ]; do
+    p="${p}$(openssl rand -base64 24 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' | head -c 16 || true)"
+  done
+  echo "${p:0:16}"
 }
 
 gen_admin_uname() {
-  local s=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8 2>/dev/null || true)
-  if [ -z "$s" ] || [ ${#s} -lt 8 ]; then
-    s=$(openssl rand -hex 4)
-  fi
-  echo "admin_${s}"
+  local s=""
+  s=$(openssl rand -hex 4 2>/dev/null || LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8 2>/dev/null || true)
+  echo "admin_${s:0:8}"
 }
 
 if [ -f "$DATA_DIR/admin.json" ]; then
@@ -541,7 +547,7 @@ fi
 if [ -f "$DATA_DIR/default.pl" ]; then
   UPANEL_ADMIN_PASS=$(cat "$DATA_DIR/default.pl" 2>/dev/null | tr -d '\r\n')
 fi
-if [ -z "$UPANEL_ADMIN_PASS" ]; then
+if [ -z "$UPANEL_ADMIN_PASS" ] || [ "$UPANEL_ADMIN_PASS" = "both" ] || [ "${#UPANEL_ADMIN_PASS}" -lt 10 ]; then
   UPANEL_ADMIN_PASS=$(gen_rand_pass)
   echo "$UPANEL_ADMIN_PASS" > "$DATA_DIR/default.pl"
   chmod 600 "$DATA_DIR/default.pl"
@@ -550,7 +556,7 @@ fi
 if [ -f "$DATA_DIR/uhm_default.pl" ]; then
   UHM_ADMIN_PASS=$(cat "$DATA_DIR/uhm_default.pl" 2>/dev/null | tr -d '\r\n')
 fi
-if [ -z "$UHM_ADMIN_PASS" ] || [ "$UHM_ADMIN_PASS" = "$UPANEL_ADMIN_PASS" ]; then
+if [ -z "$UHM_ADMIN_PASS" ] || [ "$UHM_ADMIN_PASS" = "both" ] || [ "${#UHM_ADMIN_PASS}" -lt 10 ] || [ "$UHM_ADMIN_PASS" = "$UPANEL_ADMIN_PASS" ]; then
   UHM_ADMIN_PASS=$(gen_rand_pass)
   while [ "$UHM_ADMIN_PASS" = "$UPANEL_ADMIN_PASS" ]; do
     UHM_ADMIN_PASS=$(gen_rand_pass)
@@ -717,9 +723,16 @@ show_info() {
 set_password() {
   local target="${1:-}"
   local new_pass="${2:-}"
+  local force_new_user="${3:-0}"
 
-  # If first arg is not "uhm" or "upanel", treat as both
-  if [ "$target" != "uhm" ] && [ "$target" != "upanel" ]; then
+  if [ "$target" = "reset-all" ] || [ "$target" = "reset-credentials" ]; then
+    target="both"
+    new_pass=""
+    force_new_user=1
+  elif [ "$target" = "both" ]; then
+    # Explicit 'both' target: keep target="both" and preserve $2 (empty => auto-generate 16-char passwords)
+    :
+  elif [ "$target" != "uhm" ] && [ "$target" != "upanel" ]; then
     if [ -n "$target" ]; then
       new_pass="$target"
     fi
@@ -727,11 +740,27 @@ set_password() {
   fi
 
   gen_pass() {
-    local p=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' < /dev/urandom | head -c 16 2>/dev/null || true)
-    if [ -z "$p" ] || [ ${#p} -lt 16 ]; then
-      p=$(openssl rand -base64 24 | LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' | head -c 16)
+    local p=""
+    p=$(node -e '
+      const c = require("crypto");
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^&*";
+      const b = c.randomBytes(16);
+      let out = "";
+      for (let i = 0; i < 16; i++) out += chars[b[i] % chars.length];
+      process.stdout.write(out);
+    ' 2>/dev/null || true)
+    while [ "${#p}" -lt 16 ]; do
+      p="${p}$(openssl rand -base64 24 2>/dev/null | LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*' | head -c 16 || true)"
+    done
+    echo "${p:0:16}"
+  }
+
+  gen_admin_uname() {
+    local s=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8 2>/dev/null || true)
+    if [ -z "$s" ] || [ ${#s} -lt 8 ]; then
+      s=$(openssl rand -hex 4)
     fi
-    echo "$p"
+    echo "admin_${s}"
   }
 
   mkdir -p "$DATA_DIR"
@@ -739,48 +768,66 @@ set_password() {
 
   if [ "$target" = "uhm" ]; then
     [ -z "$new_pass" ] && new_pass=$(gen_pass)
+    local uhm_user=""
+    if [ "$force_new_user" -ne 1 ] && [ -f "$DATA_DIR/uhm-admin.json" ]; then
+      uhm_user=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/uhm-admin.json')); console.log(d.username || ''); } catch(_) {}" 2>/dev/null || true)
+    fi
+    if [ -z "$uhm_user" ] || [ "$uhm_user" = "admin" ]; then
+      uhm_user=$(gen_admin_uname)
+    fi
+
     echo "$new_pass" > "$DATA_DIR/uhm_default.pl"
     chmod 600 "$DATA_DIR/uhm_default.pl"
-    node -e '
+    FORCE_NEW_USER="$force_new_user" node -e '
       const fs = require("fs");
       const bcrypt = require("bcryptjs");
       const f = process.argv[1];
       const pass = process.argv[2];
+      const uname = process.argv[3];
       let d = {};
       try { d = JSON.parse(fs.readFileSync(f, "utf8")); } catch(_) {}
-      d.username = d.username || "admin";
+      d.username = (d.username && d.username !== "admin" && process.env.FORCE_NEW_USER !== "1") ? d.username : uname;
       d.hash = bcrypt.hashSync(pass, 12);
       d.passwordChangedAt = Date.now();
       fs.writeFileSync(f, JSON.stringify(d, null, 2), { mode: 0o600 });
-    ' "$DATA_DIR/uhm-admin.json" "$new_pass"
-    echo -e "${GREEN}${BOLD}✓ UHM Admin password updated successfully!${NC}"
+    ' "$DATA_DIR/uhm-admin.json" "$new_pass" "$uhm_user"
+    echo -e "${GREEN}${BOLD}✓ UHM Admin credentials updated successfully!${NC}"
     echo -e "  Panel    : UHM Reseller/Admin (Port 2087)"
-    echo -e "  Username : admin"
+    echo -e "  Username : ${BOLD}${YELLOW}${uhm_user}${NC} (or root)"
     echo -e "  Password : ${BOLD}${GREEN}${new_pass}${NC}"
 
   elif [ "$target" = "upanel" ]; then
     [ -z "$new_pass" ] && new_pass=$(gen_pass)
+    local upanel_user=""
+    if [ "$force_new_user" -ne 1 ] && [ -f "$DATA_DIR/admin.json" ]; then
+      upanel_user=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/admin.json')); console.log(d.username || ''); } catch(_) {}" 2>/dev/null || true)
+    fi
+    if [ -z "$upanel_user" ] || [ "$upanel_user" = "admin" ]; then
+      upanel_user=$(gen_admin_uname)
+    fi
+
     echo "$new_pass" > "$DATA_DIR/default.pl"
     chmod 600 "$DATA_DIR/default.pl"
-    node -e '
+    FORCE_NEW_USER="$force_new_user" node -e '
       const fs = require("fs");
       const bcrypt = require("bcryptjs");
       const f = process.argv[1];
       const pass = process.argv[2];
+      const uname = process.argv[3];
       let d = {};
       try { d = JSON.parse(fs.readFileSync(f, "utf8")); } catch(_) {}
-      d.username = d.username || "admin";
+      d.username = (d.username && d.username !== "admin" && process.env.FORCE_NEW_USER !== "1") ? d.username : uname;
       d.hash = bcrypt.hashSync(pass, 12);
       d.passwordChangedAt = Date.now();
       fs.writeFileSync(f, JSON.stringify(d, null, 2), { mode: 0o600 });
-    ' "$DATA_DIR/admin.json" "$new_pass"
-    echo -e "${GREEN}${BOLD}✓ uPanel Admin password updated successfully!${NC}"
+    ' "$DATA_DIR/admin.json" "$new_pass" "$upanel_user"
+    echo -e "${GREEN}${BOLD}✓ uPanel Admin credentials updated successfully!${NC}"
     echo -e "  Panel    : uPanel End-User (Port 2083)"
-    echo -e "  Username : admin"
+    echo -e "  Username : ${BOLD}${YELLOW}${upanel_user}${NC}"
     echo -e "  Password : ${BOLD}${GREEN}${new_pass}${NC}"
 
   else
-    # target == both: generate two distinct passwords
+    # target == both: generate two distinct passwords and usernames
     local uhm_pass=""
     local upanel_pass=""
     if [ -n "$new_pass" ]; then
@@ -797,42 +844,66 @@ set_password() {
       done
     fi
 
+    local upanel_user=""
+    if [ "$force_new_user" -ne 1 ] && [ -f "$DATA_DIR/admin.json" ]; then
+      upanel_user=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/admin.json')); console.log(d.username || ''); } catch(_) {}" 2>/dev/null || true)
+    fi
+    if [ -z "$upanel_user" ] || [ "$upanel_user" = "admin" ]; then
+      upanel_user=$(gen_admin_uname)
+    fi
+
+    local uhm_user=""
+    if [ "$force_new_user" -ne 1 ] && [ -f "$DATA_DIR/uhm-admin.json" ]; then
+      uhm_user=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/uhm-admin.json')); console.log(d.username || ''); } catch(_) {}" 2>/dev/null || true)
+    fi
+    if [ -z "$uhm_user" ] || [ "$uhm_user" = "admin" ] || [ "$uhm_user" = "$upanel_user" ]; then
+      uhm_user=$(gen_admin_uname)
+      while [ "$uhm_user" = "$upanel_user" ]; do
+        uhm_user=$(gen_admin_uname)
+      done
+    fi
+
     echo "$upanel_pass" > "$DATA_DIR/default.pl"
     chmod 600 "$DATA_DIR/default.pl"
     echo "$uhm_pass" > "$DATA_DIR/uhm_default.pl"
     chmod 600 "$DATA_DIR/uhm_default.pl"
 
-    node -e '
+    FORCE_NEW_USER="$force_new_user" node -e '
       const fs = require("fs");
       const bcrypt = require("bcryptjs");
       const f1 = process.argv[1];
       const p1 = process.argv[2];
-      const f2 = process.argv[3];
-      const p2 = process.argv[4];
+      const u1 = process.argv[3];
+      const f2 = process.argv[4];
+      const p2 = process.argv[5];
+      const u2 = process.argv[6];
 
       let d1 = {};
       try { d1 = JSON.parse(fs.readFileSync(f1, "utf8")); } catch(_) {}
-      d1.username = d1.username || "admin";
+      d1.username = (d1.username && d1.username !== "admin" && process.env.FORCE_NEW_USER !== "1") ? d1.username : u1;
       d1.hash = bcrypt.hashSync(p1, 12);
       d1.passwordChangedAt = Date.now();
       fs.writeFileSync(f1, JSON.stringify(d1, null, 2), { mode: 0o600 });
 
       let d2 = {};
       try { d2 = JSON.parse(fs.readFileSync(f2, "utf8")); } catch(_) {}
-      d2.username = d2.username || "admin";
+      d2.username = (d2.username && d2.username !== "admin" && process.env.FORCE_NEW_USER !== "1") ? d2.username : u2;
       d2.hash = bcrypt.hashSync(p2, 12);
       d2.passwordChangedAt = Date.now();
       fs.writeFileSync(f2, JSON.stringify(d2, null, 2), { mode: 0o600 });
-    ' "$DATA_DIR/admin.json" "$upanel_pass" "$DATA_DIR/uhm-admin.json" "$uhm_pass"
-    echo -e "${GREEN}${BOLD}✓ Generated distinct passwords for both panels:${NC}"
-    echo -e "  * UHM Admin (Port 2087)    : ${BOLD}${GREEN}${uhm_pass}${NC}"
-    echo -e "  * uPanel Admin (Port 2083) : ${BOLD}${GREEN}${upanel_pass}${NC}"
+    ' "$DATA_DIR/admin.json" "$upanel_pass" "$upanel_user" "$DATA_DIR/uhm-admin.json" "$uhm_pass" "$uhm_user"
+
+    echo -e "${GREEN}${BOLD}✓ Generated distinct credentials for both panels:${NC}"
+    echo -e "  * UHM Admin (Port 2087)    : Username: ${BOLD}${YELLOW}${uhm_user}${NC} | Password: ${BOLD}${GREEN}${uhm_pass}${NC}"
+    echo -e "  * uPanel Admin (Port 2083) : Username: ${BOLD}${YELLOW}${upanel_user}${NC} | Password: ${BOLD}${GREEN}${upanel_pass}${NC}"
   fi
 
   SERVER_IP=$(curl -s -m 4 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || hostname -i 2>/dev/null | awk '{print $1}')
   [ -z "$SERVER_IP" ] && SERVER_IP="127.0.0.1"
   local cur_uhm=$(cat "$DATA_DIR/uhm_default.pl" 2>/dev/null | tr -d '\r\n')
   local cur_upanel=$(cat "$DATA_DIR/default.pl" 2>/dev/null | tr -d '\r\n')
+  local uhm_uname=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/uhm-admin.json')); console.log(d.username || 'admin'); } catch(_) { console.log('admin'); }" 2>/dev/null || echo "admin")
+  local upanel_uname=$(node -e "try { const d = JSON.parse(require('fs').readFileSync('$DATA_DIR/admin.json')); console.log(d.username || 'admin'); } catch(_) { console.log('admin'); }" 2>/dev/null || echo "admin")
 
   cat > /root/upanel_login.txt <<EOF
 ========================================================================
@@ -854,17 +925,18 @@ Server IP Address : ${SERVER_IP}
   * phpPgAdmin (PostgreSQL Manager) : https://${SERVER_IP}:2083/phppgadmin/
 
 [ UHM Reseller/Admin Credentials (Port 2087) ]
-  * Username : admin (or root)
+  * Username : ${uhm_uname} (or root)
   * Password : ${cur_uhm}
 
 [ uPanel End-User Credentials (Port 2083) ]
-  * Username : admin
+  * Username : ${upanel_uname}
   * Password : ${cur_upanel}
 
 [ Useful CLI Commands ]
   * View this info anytime    : upanel info
   * Change UHM password       : upanel password uhm <new_password>
   * Change uPanel password    : upanel password upanel <new_password>
+  * Reset all credentials     : upanel reset-credentials
   * View port status          : upanel ports
   * Check panel status        : upanel status
   * Restart panel service     : upanel restart
@@ -879,19 +951,28 @@ init_credentials() {
   mkdir -p "$DATA_DIR"
   chmod 700 "$DATA_DIR"
 
-  local need_init=0
-  if [ ! -f "$DATA_DIR/default.pl" ] || [ ! -f "$DATA_DIR/uhm_default.pl" ]; then
-    need_init=1
-  else
-    local p1=$(cat "$DATA_DIR/default.pl" 2>/dev/null | tr -d '\r\n')
-    local p2=$(cat "$DATA_DIR/uhm_default.pl" 2>/dev/null | tr -d '\r\n')
-    if [ "$p1" = "$p2" ] || [ -z "$p1" ] || [ -z "$p2" ]; then
-      need_init=1
-    fi
+  local p1=""
+  local p2=""
+  [ -f "$DATA_DIR/default.pl" ] && p1=$(cat "$DATA_DIR/default.pl" 2>/dev/null | tr -d '\r\n')
+  [ -f "$DATA_DIR/uhm_default.pl" ] && p2=$(cat "$DATA_DIR/uhm_default.pl" 2>/dev/null | tr -d '\r\n')
+
+  local p1_bad=0
+  local p2_bad=0
+  if [ -z "$p1" ] || [ "$p1" = "both" ] || [ "${#p1}" -lt 10 ]; then
+    p1_bad=1
+  fi
+  if [ -z "$p2" ] || [ "$p2" = "both" ] || [ "${#p2}" -lt 10 ]; then
+    p2_bad=1
   fi
 
-  if [ "$need_init" -eq 1 ]; then
+  if [ "$p1_bad" -eq 1 ] && [ "$p2_bad" -eq 1 ]; then
     set_password "both" ""
+  elif [ "$p1_bad" -eq 1 ]; then
+    set_password "upanel" ""
+  elif [ "$p2_bad" -eq 1 ]; then
+    set_password "uhm" ""
+  elif [ "$p1" = "$p2" ]; then
+    set_password "upanel" ""
   fi
 }
 
@@ -1009,7 +1090,8 @@ show_help() {
   echo ""
   echo -e "${BOLD}Commands:${NC}"
   echo -e "  ${CYAN}info | default | credentials${NC}  Display all access URLs, ports, and separate passwords"
-  echo -e "  ${CYAN}password [uhm|upanel] [<pass>]${NC}Change UHM or uPanel admin password (or generate distinct passwords)"
+  echo -e "  ${CYAN}password [uhm|upanel] [<pass>]${NC} Change UHM or uPanel admin password (or generate distinct passwords)"
+  echo -e "  ${CYAN}reset-credentials${NC}            Regenerate unique random usernames (admin_xxxxxxxx) & passwords"
   echo -e "  ${CYAN}ports${NC}                        List all control panel and hosting listening ports"
   echo -e "  ${CYAN}status${NC}                       Check status of all panel services"
   echo -e "  ${CYAN}restart${NC}                      Restart UltraOnePanel daemon"
@@ -1027,6 +1109,9 @@ case "${1:-}" in
     ;;
   password|passwd)
     set_password "${2:-}" "${3:-}"
+    ;;
+  reset-credentials|reset-all|credentials-reset)
+    set_password "reset-all" "" "1"
     ;;
   init)
     init_credentials
