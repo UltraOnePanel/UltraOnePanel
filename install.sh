@@ -14,8 +14,7 @@ die()  { echo -e "${RED}[ERROR] $*${NC}"; exit 1; }
 
 INSTALL_DIR="/opt/facezila"
 DATA_DIR="/var/lib/facezila"
-RELEASE_URL="${RELEASE_URL:-https://install.ultraonepanel.com/ultraonepanel-latest.tar.gz}"
-GITHUB_FALLBACK_URL="https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz"
+RELEASE_URL="${RELEASE_URL:-https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz}"
 export DEBIAN_FRONTEND=noninteractive
 
 # 1. Privileges & OS verification
@@ -237,18 +236,72 @@ fi
 
 if [ -d /usr/share/phppgadmin ]; then
   ln -sfn /usr/share/phppgadmin /var/www/database-admin/phppgadmin
+else
+  # Fallback: install standalone phpPgAdmin if package is absent
+  if [ ! -d /var/www/database-admin/phppgadmin ]; then
+    step "Installing phpPgAdmin"
+    mkdir -p /var/www/database-admin/phppgadmin
+    curl -fsSL https://github.com/phppgadmin/phppgadmin/archive/refs/tags/REL_7-13-0.tar.gz -o /tmp/ppa.tar.gz 2>/dev/null || \
+    wget --no-check-certificate -qO /tmp/ppa.tar.gz https://github.com/phppgadmin/phppgadmin/archive/refs/tags/REL_7-13-0.tar.gz
+    tar -xzf /tmp/ppa.tar.gz --strip-components=1 -C /var/www/database-admin/phppgadmin
+    rm -f /tmp/ppa.tar.gz
+    [ -f /var/www/database-admin/phppgadmin/conf/config.inc.php-dist ] && cp /var/www/database-admin/phppgadmin/conf/config.inc.php-dist /var/www/database-admin/phppgadmin/conf/config.inc.php
+    sed -i "s/\$conf\['extra_login_security'\] = true;/\$conf\['extra_login_security'\] = false;/g" /var/www/database-admin/phppgadmin/conf/config.inc.php 2>/dev/null || true
+    sed -i "s/\$conf\['owned_only'\] = true;/\$conf\['owned_only'\] = false;/g" /var/www/database-admin/phppgadmin/conf/config.inc.php 2>/dev/null || true
+  fi
+fi
+
+# phpPgAdmin SSO Handler
+if [ -d /var/www/database-admin/phppgadmin ]; then
+  cat > /var/www/database-admin/phppgadmin/sso.php << 'EOF_PPA_SSO'
+<?php
+@ini_set('display_errors', '0');
+error_reporting(0);
+define('PPA_SSO_SECRET', 'UltraOnePanel_PPA_Secret_Key_2026_Secure');
+define('PPA_PG_PASS', 'UltraOnePgPass2026!');
+$token = isset($_GET['token']) ? trim($_GET['token']) : '';
+$db = isset($_GET['db']) ? trim($_GET['db']) : '';
+$user = isset($_GET['user']) ? trim($_GET['user']) : '';
+if (empty($token)) { http_response_code(403); die('Access Denied: Missing SSO token'); }
+$parts = explode('.', $token);
+if (count($parts) !== 3) { http_response_code(403); die('Invalid Token'); }
+list($expStr, $b64Db, $sig) = $parts;
+if (time() > intval($expStr)) { http_response_code(403); die('Token Expired'); }
+if (!hash_equals(hash_hmac('sha256', $expStr . '.' . $b64Db, PPA_SSO_SECRET), $sig)) { http_response_code(403); die('Signature Failed'); }
+$decodedPayload = base64_decode($b64Db);
+if ($decodedPayload !== false && !empty($decodedPayload)) {
+    if (strpos($decodedPayload, ':') !== false) {
+        list($pDb, $pUser) = explode(':', $decodedPayload, 2);
+        $db = $pDb;
+        if (!empty($pUser)) $user = $pUser;
+    } else { $db = $decodedPayload; }
+}
+if (session_status() === PHP_SESSION_NONE) { session_name('PPA_ID'); session_start(); }
+$serverId = '127.0.0.1:5432:allow';
+$serverInfo = array('desc' => 'PostgreSQL 14.x', 'host' => '127.0.0.1', 'port' => 5432, 'sslmode' => 'allow', 'defaultdb' => 'template1', 'username' => 'postgres', 'password' => PPA_PG_PASS, 'pg_dump_path' => '/usr/bin/pg_dump', 'pg_dumpall_path' => '/usr/bin/pg_dumpall');
+$_SESSION['webdbLogin'][$serverId] = $serverInfo;
+$_SESSION['sharedUsername'] = 'postgres';
+$_SESSION['sharedPassword'] = PPA_PG_PASS;
+$_SESSION['webdbLanguage'] = 'english';
+if (!empty($db)) { $_SESSION['webdbOnlyDb'] = $db; $_SESSION['webdbDisplayUser'] = !empty($user) ? $user : $db; } else { unset($_SESSION['webdbOnlyDb']); unset($_SESSION['webdbDisplayUser']); }
+$serverEncoded = urlencode($serverId);
+if (!empty($db)) { $targetDetail = 'redirect.php?subject=database&server=' . $serverEncoded . '&database=' . urlencode($db); } else { $targetDetail = 'all_db.php?server=' . $serverEncoded; }
+?>
+<!DOCTYPE html><html lang="en"><head><title>phpPgAdmin</title></head><frameset cols="230,*"><frame src="browser.php" name="browser" /><frame src="<?php echo htmlspecialchars($targetDetail); ?>" name="detail" /></frameset></html>
+EOF_PPA_SSO
+  chmod 644 /var/www/database-admin/phppgadmin/sso.php
 fi
 chown -R www-data:www-data /var/www/database-admin
 
 # Install Roundcube Webmail on /var/www/roundcube
-if [ ! -d /var/www/roundcube ]; then
+if [ ! -d /var/www/roundcube ] || [ ! -f /var/www/roundcube/public_html/index.php ]; then
   step "Installing Roundcube Webmail"
   mkdir -p /var/www/roundcube /var/lib/roundcube
   curl -fsSL https://github.com/roundcube/roundcubemail/releases/download/1.7.6/roundcubemail-1.7.6-complete.tar.gz -o /tmp/roundcube.tar.gz
   tar -xzf /tmp/roundcube.tar.gz --strip-components=1 -C /var/www/roundcube
   rm -f /tmp/roundcube.tar.gz
 
-  if [ -f /var/www/roundcube/SQL/sqlite.initial.sql ]; then
+  if [ -f /var/www/roundcube/SQL/sqlite.initial.sql ] && [ ! -f /var/lib/roundcube/roundcube.db ]; then
     sqlite3 /var/lib/roundcube/roundcube.db < /var/www/roundcube/SQL/sqlite.initial.sql
   fi
   chown -R www-data:www-data /var/lib/roundcube
@@ -271,6 +324,10 @@ if [ ! -d /var/www/roundcube ]; then
 \$config['skin'] = 'elastic';
 \$config['enable_installer'] = false;
 EOF
+  # Symlink static asset directories into public_html
+  ln -sfn ../skins /var/www/roundcube/public_html/skins 2>/dev/null || true
+  ln -sfn ../plugins /var/www/roundcube/public_html/plugins 2>/dev/null || true
+  ln -sfn ../program /var/www/roundcube/public_html/program 2>/dev/null || true
   chown -R www-data:www-data /var/www/roundcube
 fi
 
@@ -323,7 +380,7 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers HIGH:!aNULL:!MD5;
 
-    root /var/www/roundcube;
+    root /var/www/roundcube/public_html;
     index index.php index.html;
 
     client_max_body_size 50M;
@@ -332,11 +389,17 @@ server {
         try_files $uri $uri/ /index.php?$args;
     }
 
-    location ~ \.php$ {
+    location ~ ^(.+\.php)(/.*)?$ {
         include snippets/fastcgi-php.conf;
         fastcgi_pass php_fpm_backend;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         include fastcgi_params;
+    }
+
+    location ~ ^/(skins|plugins|program)/ {
+        root /var/www/roundcube;
+        expires 30d;
+        add_header Cache-Control "public, no-transform";
     }
 
     location ~ ^/(README|INSTALL|LICENSE|CHANGELOG|UPGRADING)$ {
@@ -357,7 +420,7 @@ nginx -t && systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev
 # 4. Download and Install Pre-compiled Package
 step "[3/6] Downloading UltraOnePanel pre-compiled package"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR" /var/log/facezila /etc/facezila/ssl
-curl -k -fsSL "$RELEASE_URL" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || curl -k -fsSL "$GITHUB_FALLBACK_URL" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "$RELEASE_URL"
+curl -k -fsSL "$RELEASE_URL" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "$RELEASE_URL"
 tar -xzf /tmp/ultraonepanel.tar.gz -C "$INSTALL_DIR"
 rm -f /tmp/ultraonepanel.tar.gz
 

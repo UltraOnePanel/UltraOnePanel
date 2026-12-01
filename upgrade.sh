@@ -9,8 +9,7 @@ set -euo pipefail
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; YELLOW='\033[1;33m'; BOLD='\033[1m'; NC='\033[0m'
 
 INSTALL_DIR="/opt/facezila"
-RELEASE_URL="${RELEASE_URL:-https://install.ultraonepanel.com/ultraonepanel-latest.tar.gz}"
-GITHUB_FALLBACK_URL="https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz"
+RELEASE_URL="${RELEASE_URL:-https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz}"
 
 [ "$(id -u)" -eq 0 ] || { echo -e "${RED}[ERROR] This upgrade script must be run as root.${NC}"; exit 1; }
 [ -d "$INSTALL_DIR" ] || { echo -e "${RED}[ERROR] UltraOnePanel is not installed in $INSTALL_DIR.${NC}"; exit 1; }
@@ -29,8 +28,7 @@ echo -e "${GREEN}✓ Existing code backed up to: ${BACKUP_FILE}${NC}"
 # 2. Download latest release archive
 STAGE="$(mktemp -d)"
 echo "Downloading latest UltraOnePanel release package..."
-DL_URL="${RELEASE_URL}?t=$(date +%s)"
-curl -k -fsSL "$DL_URL" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || curl -k -fsSL "${GITHUB_FALLBACK_URL}?t=$(date +%s)" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "$DL_URL"
+curl -k -fsSL "$RELEASE_URL" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "$RELEASE_URL"
 tar -xzf "$STAGE/ultraonepanel.tar.gz" -C "$STAGE"
 
 # 3. Replace application files safely (keeping .env, SSL, and data intact)
@@ -39,12 +37,12 @@ rm -rf "$INSTALL_DIR/src" "$INSTALL_DIR/dist" "$INSTALL_DIR/whm-dist" "$INSTALL_
 [ -f "$STAGE/server.bundle.js" ] && cp -f "$STAGE/server.bundle.js" "$INSTALL_DIR/"
 [ -f "$STAGE/server.js" ] && cp -f "$STAGE/server.js" "$INSTALL_DIR/"
 [ -d "$STAGE/src" ] && cp -r "$STAGE/src" "$INSTALL_DIR/" || true
-[ -d "$STAGE/templates" ] && rm -rf "$INSTALL_DIR/templates" && cp -r "$STAGE/templates" "$INSTALL_DIR/" || true
-[ -d "$STAGE/migrations" ] && rm -rf "$INSTALL_DIR/migrations" && cp -r "$STAGE/migrations" "$INSTALL_DIR/" || true
+[ -d "$STAGE/templates" ] && cp -r "$STAGE/templates" "$INSTALL_DIR/" || true
+[ -d "$STAGE/migrations" ] && cp -r "$STAGE/migrations" "$INSTALL_DIR/" || true
 cp -r "$STAGE/package.json" "$INSTALL_DIR/"
 [ -f "$STAGE/package-lock.json" ] && cp "$STAGE/package-lock.json" "$INSTALL_DIR/"
-[ -d "$STAGE/dist" ] && mkdir -p "$INSTALL_DIR/frontend" && cp -r "$STAGE/dist" "$INSTALL_DIR/dist" && cp -r "$STAGE/dist" "$INSTALL_DIR/frontend/dist" 2>/dev/null || true
-[ -d "$STAGE/whm-dist" ] && mkdir -p "$INSTALL_DIR/whm-frontend" && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-dist" && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-frontend/dist" 2>/dev/null || true
+[ -d "$STAGE/dist" ] && cp -r "$STAGE/dist" "$INSTALL_DIR/dist" && cp -r "$STAGE/dist" "$INSTALL_DIR/frontend/dist" 2>/dev/null || true
+[ -d "$STAGE/whm-dist" ] && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-dist" && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-frontend/dist" 2>/dev/null || true
 sed -i 's|/src/server.js|/server.bundle.js|g' /etc/systemd/system/facezila.service 2>/dev/null || true
 
 # 4. Install or update upanel CLI command utility
@@ -62,7 +60,141 @@ rm -rf "$STAGE"
 cd "$INSTALL_DIR"
 npm install --omit=dev --no-audit --no-fund
 
-# 7. Restart panel service
+# 7. Verify and Update Core System Apps (phpMyAdmin, phpPgAdmin, Roundcube Webmail)
+echo "Verifying and updating Core System Applications..."
+mkdir -p /var/www/database-admin /var/www/roundcube /var/lib/roundcube /etc/nginx/conf.d
+
+# 7.1 Verify phpMyAdmin
+if [ ! -f /var/www/database-admin/phpmyadmin/index.php ] && [ ! -f /www/server/phpmyadmin/phpmyadmin/index.php ]; then
+  echo "Installing missing phpMyAdmin (5.2.2)..."
+  mkdir -p /var/www/database-admin/phpmyadmin
+  curl -k -fsSL https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.tar.gz -o /tmp/pma.tar.gz 2>/dev/null || \
+  wget --no-check-certificate -qO /tmp/pma.tar.gz https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.tar.gz
+  tar -xzf /tmp/pma.tar.gz --strip-components=1 -C /var/www/database-admin/phpmyadmin 2>/dev/null || true
+  rm -f /tmp/pma.tar.gz
+fi
+
+# 7.2 Verify phpPgAdmin
+if [ ! -f /var/www/database-admin/phppgadmin/index.php ] && [ ! -f /usr/share/phppgadmin/index.php ]; then
+  echo "Installing missing phpPgAdmin..."
+  apt-get update -y >/dev/null 2>&1 || true
+  apt-get install -y phppgadmin php-pgsql >/dev/null 2>&1 || true
+  if [ -d /usr/share/phppgadmin ]; then
+    ln -sfn /usr/share/phppgadmin /var/www/database-admin/phppgadmin
+  else
+    mkdir -p /var/www/database-admin/phppgadmin
+    curl -k -fsSL https://github.com/phppgadmin/phppgadmin/archive/refs/tags/REL_7-13-0.tar.gz -o /tmp/ppa.tar.gz 2>/dev/null || \
+    wget --no-check-certificate -qO /tmp/ppa.tar.gz https://github.com/phppgadmin/phppgadmin/archive/refs/tags/REL_7-13-0.tar.gz
+    tar -xzf /tmp/ppa.tar.gz --strip-components=1 -C /var/www/database-admin/phppgadmin 2>/dev/null || true
+    rm -f /tmp/ppa.tar.gz
+  fi
+fi
+
+# 7.3 Verify Roundcube Webmail
+if [ ! -f /var/www/roundcube/public_html/index.php ]; then
+  echo "Installing missing Roundcube Webmail (1.7.6)..."
+  curl -k -fsSL https://github.com/roundcube/roundcubemail/releases/download/1.7.6/roundcubemail-1.7.6-complete.tar.gz -o /tmp/roundcube.tar.gz 2>/dev/null || \
+  wget --no-check-certificate -qO /tmp/roundcube.tar.gz https://github.com/roundcube/roundcubemail/releases/download/1.7.6/roundcubemail-1.7.6-complete.tar.gz
+  tar -xzf /tmp/roundcube.tar.gz --strip-components=1 -C /var/www/roundcube 2>/dev/null || true
+  rm -f /tmp/roundcube.tar.gz
+  if [ -f /var/www/roundcube/SQL/sqlite.initial.sql ] && [ ! -f /var/lib/roundcube/roundcube.db ]; then
+    sqlite3 /var/lib/roundcube/roundcube.db < /var/www/roundcube/SQL/sqlite.initial.sql 2>/dev/null || true
+  fi
+  rm -rf /var/www/roundcube/installer 2>/dev/null || true
+fi
+
+# Ensure Roundcube static symlinks inside public_html
+if [ -d /var/www/roundcube/public_html ]; then
+  ln -sfn ../skins /var/www/roundcube/public_html/skins 2>/dev/null || true
+  ln -sfn ../plugins /var/www/roundcube/public_html/plugins 2>/dev/null || true
+  ln -sfn ../program /var/www/roundcube/public_html/program 2>/dev/null || true
+fi
+
+# Permissions
+chown -R www-data:www-data /var/www/roundcube /var/lib/roundcube /var/www/database-admin 2>/dev/null || \
+chown -R www:www /var/www/roundcube /var/lib/roundcube /var/www/database-admin 2>/dev/null || true
+chmod 770 /var/lib/roundcube 2>/dev/null || true
+chmod 660 /var/lib/roundcube/roundcube.db 2>/dev/null || true
+
+# 7.4 Fix Roundcube Nginx document root in webmail.conf to point to /public_html
+cat > /etc/nginx/conf.d/webmail.conf <<'EOF_WEBMAIL'
+server {
+    listen 2096 ssl;
+    listen [::]:2096 ssl;
+    server_name _;
+
+    ssl_certificate /etc/facezila/ssl/panel.crt;
+    ssl_certificate_key /etc/facezila/ssl/panel.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+
+    root /var/www/roundcube/public_html;
+    index index.php index.html;
+
+    client_max_body_size 50M;
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    location ~ ^(.+\.php)(/.*)?$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass php_fpm_backend;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+
+    location ~ ^/(skins|plugins|program)/ {
+        root /var/www/roundcube;
+        expires 30d;
+        add_header Cache-Control "public, no-transform";
+    }
+
+    location ~ ^/(README|INSTALL|LICENSE|CHANGELOG|UPGRADING)$ {
+        deny all;
+    }
+    location ~ ^/(bin|SQL|config|temp|logs)/ {
+        deny all;
+    }
+    location ~ /\. {
+        deny all;
+    }
+}
+EOF_WEBMAIL
+
+# Ensure database-admin vhost (port 888) is present
+if [ ! -f /etc/nginx/conf.d/database-admin.conf ]; then
+  cat > /etc/nginx/conf.d/database-admin.conf <<'EOF_DBA'
+server {
+    listen 127.0.0.1:888;
+    server_name 127.0.0.1 localhost;
+
+    root /var/www/database-admin;
+    index index.php index.html;
+
+    client_max_body_size 500M;
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    location ~ \.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass php_fpm_backend;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+}
+EOF_DBA
+fi
+
+# Reload Nginx
+nginx -t >/dev/null 2>&1 && (systemctl reload nginx || systemctl restart nginx) >/dev/null 2>&1 || true
+
+# Run backend ensure-apps verification
+node server.bundle.js --ensure-apps >/dev/null 2>&1 || true
+
+# 8. Restart panel service
 echo "Restarting UltraOnePanel service..."
 systemctl daemon-reload 2>/dev/null || true
 systemctl restart facezila.service 2>/dev/null || true
