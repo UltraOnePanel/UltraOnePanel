@@ -112,7 +112,7 @@ apt_install_with_retry() {
 apt-get -o DPkg::Lock::Timeout=300 update -y
 
 CORE_PACKAGES=(
-  curl wget ca-certificates gnupg lsb-release tar zip unzip openssl sqlite3 cron build-essential python3
+  curl wget ca-certificates gnupg lsb-release tar zip unzip unrar p7zip-full openssl sqlite3 cron build-essential python3
   nginx mariadb-server certbot
   postgresql postgresql-contrib phppgadmin php-pgsql
   php-fpm php-mysql php-cli php-curl php-mbstring php-xml php-zip php-gd php-intl php-bcmath php-opcache php-sqlite3

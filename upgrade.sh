@@ -56,9 +56,13 @@ fi
 # 5. Clean up temporary directory
 rm -rf "$STAGE"
 
-# 6. Install any new production npm dependencies
+# 6. Install any new production npm dependencies & ensure archive extractors exist
 cd "$INSTALL_DIR"
 npm install --omit=dev --no-audit --no-fund
+if ! command -v unzip >/dev/null 2>&1 || ! command -v unrar >/dev/null 2>&1 || ! command -v 7z >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y unzip unrar p7zip-full >/dev/null 2>&1 || true
+fi
 
 # 7. Verify and Update Core System Apps (phpMyAdmin, phpPgAdmin, Roundcube Webmail)
 echo "Verifying and updating Core System Applications..."
