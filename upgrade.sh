@@ -64,6 +64,37 @@ if ! command -v unzip >/dev/null 2>&1 || ! command -v unrar >/dev/null 2>&1 || !
   DEBIAN_FRONTEND=noninteractive apt-get install -y unzip unrar p7zip-full >/dev/null 2>&1 || true
 fi
 
+# 6.5 Ensure Apache backend is ready (127.0.0.1:8080/8443) for .htaccess AllowOverride All on standard servers
+if [ ! -d /www/server/apache ]; then
+  if [ ! -x /usr/sbin/apache2 ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y apache2 >/dev/null 2>&1 || true
+  fi
+  if [ -x /usr/sbin/apache2 ]; then
+    systemctl unmask apache2 2>/dev/null || true
+    if ! grep -q "127.0.0.1:8080" /etc/apache2/ports.conf 2>/dev/null; then
+      cat > /etc/apache2/ports.conf <<'EOF_APACHE_PORTS'
+# Managed by UltraOnePanel (Nginx handles public 80/443, Apache serves loopback for .htaccess)
+Listen 127.0.0.1:8080
+<IfModule ssl_module>
+    Listen 127.0.0.1:8443
+</IfModule>
+EOF_APACHE_PORTS
+    fi
+    cat > /etc/apache2/conf-available/ultraonepanel-override.conf <<'EOF_APACHE_OVR'
+<Directory /var/www>
+    Options FollowSymLinks
+    AllowOverride All
+    Require all granted
+</Directory>
+EOF_APACHE_OVR
+    a2dissite 000-default default-ssl >/dev/null 2>&1 || true
+    a2enconf ultraonepanel-override >/dev/null 2>&1 || true
+    a2enmod rewrite headers expires proxy proxy_fcgi setenvif ssl >/dev/null 2>&1 || true
+    systemctl enable --now apache2 2>/dev/null || true
+  fi
+fi
+
 # 7. Verify and Update Core System Apps (phpMyAdmin, phpPgAdmin, Roundcube Webmail)
 echo "Verifying and updating Core System Applications..."
 mkdir -p /var/www/database-admin /var/www/roundcube /var/lib/roundcube /etc/nginx/conf.d

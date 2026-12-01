@@ -113,7 +113,7 @@ apt-get -o DPkg::Lock::Timeout=300 update -y
 
 CORE_PACKAGES=(
   curl wget ca-certificates gnupg lsb-release tar zip unzip unrar p7zip-full openssl sqlite3 cron build-essential python3
-  nginx mariadb-server certbot
+  nginx apache2 mariadb-server certbot
   postgresql postgresql-contrib phppgadmin php-pgsql
   php-fpm php-mysql php-cli php-curl php-mbstring php-xml php-zip php-gd php-intl php-bcmath php-opcache php-sqlite3
   postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd ssl-cert
@@ -144,8 +144,29 @@ fi
 step "[2/6] Configuring MariaDB, PostgreSQL, Webmail and Database Admin"
 systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null || true
 systemctl enable --now postgresql 2>/dev/null || true
-systemctl disable --now apache2 2>/dev/null || true
-systemctl mask apache2 2>/dev/null || true
+
+# Configure Apache2 as backend engine (127.0.0.1:8080 / 127.0.0.1:8443) with AllowOverride All for .htaccess
+if [ -x /usr/sbin/apache2 ]; then
+  systemctl unmask apache2 2>/dev/null || true
+  cat > /etc/apache2/ports.conf <<'EOF_APACHE_PORTS'
+# Managed by UltraOnePanel (Nginx handles public 80/443, Apache serves loopback for .htaccess)
+Listen 127.0.0.1:8080
+<IfModule ssl_module>
+    Listen 127.0.0.1:8443
+</IfModule>
+EOF_APACHE_PORTS
+  cat > /etc/apache2/conf-available/ultraonepanel-override.conf <<'EOF_APACHE_OVR'
+<Directory /var/www>
+    Options FollowSymLinks
+    AllowOverride All
+    Require all granted
+</Directory>
+EOF_APACHE_OVR
+  a2dissite 000-default default-ssl >/dev/null 2>&1 || true
+  a2enconf ultraonepanel-override >/dev/null 2>&1 || true
+  a2enmod rewrite headers expires proxy proxy_fcgi setenvif ssl >/dev/null 2>&1 || true
+  systemctl enable --now apache2 2>/dev/null || true
+fi
 
 # phpPgAdmin configuration
 if [ -f /etc/phppgadmin/config.inc.php ]; then
