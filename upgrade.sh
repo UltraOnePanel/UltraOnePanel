@@ -229,6 +229,33 @@ nginx -t >/dev/null 2>&1 && (systemctl reload nginx || systemctl restart nginx) 
 # Run backend ensure-apps verification
 node server.bundle.js --ensure-apps >/dev/null 2>&1 || true
 
+# Verify PHP fileinfo extension is enabled across installed PHP versions
+if [ -d /www/server/php ]; then
+  for pdir in /www/server/php/*/; do
+    [ -x "${pdir}bin/php" ] || continue
+    pv="$(basename "$pdir")"
+    extdir="$("${pdir}bin/php" -r 'echo ini_get("extension_dir");' 2>/dev/null)"
+    if [ -n "$extdir" ] && [ -f "${extdir}/fileinfo.so" ]; then
+      for ini in "${pdir}etc/php.ini" "${pdir}etc/php-cli.ini"; do
+        [ -f "$ini" ] || continue
+        if grep -qE '^\s*;\s*extension\s*=\s*fileinfo(\.so)?\s*$' "$ini"; then
+          sed -i -E 's/^\s*;\s*extension\s*=\s*fileinfo(\.so)?\s*$/extension = fileinfo/' "$ini"
+        elif ! grep -qE '^\s*extension\s*=\s*fileinfo(\.so)?\s*$' "$ini"; then
+          printf "\nextension = fileinfo\n" >> "$ini"
+        fi
+      done
+      systemctl restart "php-fpm-${pv}" >/dev/null 2>&1 || /etc/init.d/"php-fpm-${pv}" restart >/dev/null 2>&1 || true
+    fi
+  done
+elif command -v phpenmod >/dev/null 2>&1; then
+  for php_vdir in /etc/php/*/; do
+    [ -d "$php_vdir" ] || continue
+    php_ver="$(basename "$php_vdir")"
+    phpenmod -v "$php_ver" fileinfo >/dev/null 2>&1 || true
+    systemctl reload "php${php_ver}-fpm" >/dev/null 2>&1 || true
+  done
+fi
+
 # 8. Restart panel service
 echo "Restarting UltraOnePanel service..."
 systemctl daemon-reload 2>/dev/null || true

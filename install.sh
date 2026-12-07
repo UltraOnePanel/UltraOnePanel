@@ -121,6 +121,16 @@ CORE_PACKAGES=(
 )
 apt_install_with_retry "${CORE_PACKAGES[@]}"
 
+# Ensure PHP fileinfo extension is enabled on all installed PHP versions
+if command -v phpenmod >/dev/null 2>&1; then
+  for php_vdir in /etc/php/*/; do
+    [ -d "$php_vdir" ] || continue
+    php_ver="$(basename "$php_vdir")"
+    phpenmod -v "$php_ver" fileinfo >/dev/null 2>&1 || true
+    systemctl reload "php${php_ver}-fpm" >/dev/null 2>&1 || true
+  done
+fi
+
 # Install Node.js 20 LTS if not present
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
   step "Installing Node.js 20 LTS"
