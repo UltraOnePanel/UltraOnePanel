@@ -151,7 +151,8 @@ chown -R www:www /var/www/roundcube /var/lib/roundcube /var/www/database-admin 2
 chmod 770 /var/lib/roundcube 2>/dev/null || true
 chmod 660 /var/lib/roundcube/roundcube.db 2>/dev/null || true
 
-# 7.4 Fix Roundcube Nginx document root in webmail.conf to point to /public_html
+# 7.4 Fix Roundcube Nginx document root in webmail.conf to point to /public_html (standard Ubuntu Nginx only)
+if [ ! -f /www/server/nginx/sbin/nginx ] && [ -d /etc/nginx/conf.d ]; then
 cat > /etc/nginx/conf.d/webmail.conf <<'EOF_WEBMAIL'
 server {
     listen 2096 ssl;
@@ -224,7 +225,12 @@ EOF_DBA
 fi
 
 # Reload Nginx
-nginx -t >/dev/null 2>&1 && (systemctl reload nginx || systemctl restart nginx) >/dev/null 2>&1 || true
+if [ -x /www/server/nginx/sbin/nginx ]; then
+  /www/server/nginx/sbin/nginx -t -c /www/server/nginx/conf/nginx.conf >/dev/null 2>&1 && (systemctl reload nginx || /etc/init.d/nginx reload) >/dev/null 2>&1 || true
+else
+  nginx -t >/dev/null 2>&1 && (systemctl reload nginx || systemctl restart nginx) >/dev/null 2>&1 || true
+fi
+fi
 
 # Run backend ensure-apps verification
 node server.bundle.js --ensure-apps >/dev/null 2>&1 || true
