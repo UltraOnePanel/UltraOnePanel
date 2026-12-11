@@ -526,6 +526,19 @@ Environment=NODE_ENV=production
 WantedBy=multi-user.target
 EOF
 
+# Configure Nginx & Apache systemd auto-restart on failure (30s backoff)
+mkdir -p /etc/systemd/system/nginx.service.d /etc/systemd/system/apache2.service.d
+cat > /etc/systemd/system/nginx.service.d/restart.conf <<'EOF_NGINX_RST'
+[Service]
+Restart=on-failure
+RestartSec=30
+EOF_NGINX_RST
+cat > /etc/systemd/system/apache2.service.d/restart.conf <<'EOF_APACHE_RST'
+[Service]
+Restart=on-failure
+RestartSec=30
+EOF_APACHE_RST
+
 # Setup Administrator Accounts & Strong Distinct Random Passwords
 step "Configuring Administrator Accounts & Access Credentials"
 mkdir -p "$DATA_DIR"
