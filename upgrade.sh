@@ -86,6 +86,13 @@ if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_ta
   MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
 fi
 
+# 6.3 Prevent global aaPanel proxy_cache cache_one cross-domain cache poisoning across Apache vhosts
+if [ -f /www/server/nginx/conf/proxy.conf ] && grep -qE '^\s*proxy_cache\s+cache_one\s*;' /www/server/nginx/conf/proxy.conf; then
+  sed -i -E 's|^(\s*proxy_cache\s+cache_one\s*;)|# \1\nproxy_cache_key "$scheme$host$request_uri";\nproxy_cache off;|' /www/server/nginx/conf/proxy.conf
+  rm -rf /www/server/nginx/proxy_cache_dir/* 2>/dev/null || true
+  /www/server/nginx/sbin/nginx -t -c /www/server/nginx/conf/nginx.conf >/dev/null 2>&1 && /www/server/nginx/sbin/nginx -s reload -c /www/server/nginx/conf/nginx.conf >/dev/null 2>&1 || true
+fi
+
 # 6.5 Ensure Apache backend is ready (127.0.0.1:8080/8443) for .htaccess AllowOverride All on standard servers
 if [ ! -d /www/server/apache ]; then
   if [ ! -x /usr/sbin/apache2 ]; then
