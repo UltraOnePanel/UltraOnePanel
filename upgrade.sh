@@ -64,6 +64,24 @@ if ! command -v unzip >/dev/null 2>&1 || ! command -v unrar >/dev/null 2>&1 || !
   DEBIAN_FRONTEND=noninteractive apt-get install -y unzip unrar p7zip-full >/dev/null 2>&1 || true
 fi
 
+# 6.2 DDoS Protection fixed nftables helper, limited sudoers, and DB migration
+if ! command -v nft >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y nftables >/dev/null 2>&1 || true
+fi
+mkdir -p /usr/local/ultraonepanel/scripts /etc/ultraonepanel /etc/sudoers.d
+if [ -f "$INSTALL_DIR/templates/apply-ddos.sh" ]; then
+  cp -f "$INSTALL_DIR/templates/apply-ddos.sh" /usr/local/ultraonepanel/scripts/apply-ddos.sh
+  chmod 755 /usr/local/ultraonepanel/scripts/apply-ddos.sh 2>/dev/null || true
+fi
+cat > /etc/sudoers.d/ultraonepanel-ddos <<'EOF_DDOS_SUDO'
+Defaults:/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
+ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
+EOF_DDOS_SUDO
+chmod 440 /etc/sudoers.d/ultraonepanel-ddos
+if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_tables.sql" ]; then
+  mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
+fi
+
 # 6.5 Ensure Apache backend is ready (127.0.0.1:8080/8443) for .htaccess AllowOverride All on standard servers
 if [ ! -d /www/server/apache ]; then
   if [ ! -x /usr/sbin/apache2 ]; then

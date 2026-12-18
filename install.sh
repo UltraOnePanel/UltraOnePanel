@@ -117,7 +117,7 @@ CORE_PACKAGES=(
   postgresql postgresql-contrib phppgadmin php-pgsql
   php-fpm php-mysql php-cli php-curl php-mbstring php-xml php-zip php-gd php-intl php-bcmath php-opcache php-sqlite3
   postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd ssl-cert
-  bind9 bind9utils vsftpd ufw fail2ban
+  bind9 bind9utils vsftpd ufw fail2ban nftables
 )
 apt_install_with_retry "${CORE_PACKAGES[@]}"
 
@@ -507,6 +507,23 @@ for port in 22/tcp 80/tcp 443/tcp 2083/tcp 2087/tcp 2096/tcp 21/tcp 25/tcp 465/t
 done
 ufw allow ssh >/dev/null 2>&1 || true
 ufw --force enable >/dev/null 2>&1 || true
+
+# DDoS Protection fixed nftables helper, limited sudoers, and DB migration
+mkdir -p /usr/local/ultraonepanel/scripts /etc/ultraonepanel /etc/sudoers.d
+if [ -f "$INSTALL_DIR/templates/apply-ddos.sh" ]; then
+  cp -f "$INSTALL_DIR/templates/apply-ddos.sh" /usr/local/ultraonepanel/scripts/apply-ddos.sh
+elif [ -f "$INSTALL_DIR/src/templates/apply-ddos.sh" ]; then
+  cp -f "$INSTALL_DIR/src/templates/apply-ddos.sh" /usr/local/ultraonepanel/scripts/apply-ddos.sh
+fi
+chmod 755 /usr/local/ultraonepanel/scripts/apply-ddos.sh 2>/dev/null || true
+cat > /etc/sudoers.d/ultraonepanel-ddos <<'EOF_DDOS_SUDO'
+Defaults:/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
+ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
+EOF_DDOS_SUDO
+chmod 440 /etc/sudoers.d/ultraonepanel-ddos
+if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_tables.sql" ]; then
+  mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
+fi
 
 cat > /etc/systemd/system/facezila.service <<EOF
 [Unit]
