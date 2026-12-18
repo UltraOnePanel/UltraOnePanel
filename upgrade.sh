@@ -79,7 +79,11 @@ ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
 EOF_DDOS_SUDO
 chmod 440 /etc/sudoers.d/ultraonepanel-ddos
 if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_tables.sql" ]; then
-  mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
+  DDOS_MYSQL_PWD=""
+  if [ -f /www/server/panel/data/default.db ] && command -v sqlite3 >/dev/null 2>&1; then
+    DDOS_MYSQL_PWD="$(sqlite3 /www/server/panel/data/default.db 'SELECT mysql_root FROM config LIMIT 1;' 2>/dev/null || true)"
+  fi
+  MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
 fi
 
 # 6.5 Ensure Apache backend is ready (127.0.0.1:8080/8443) for .htaccess AllowOverride All on standard servers
