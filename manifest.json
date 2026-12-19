@@ -1,14 +1,14 @@
 {
   "latestVersion": "1.4.0",
-  "latestBuild": "20261219-181335",
+  "latestBuild": "20261219-182511",
   "releaseDate": "2026-12-19",
   "minVersion": "1.0.0",
-  "archiveSize": "1.35 MB",
+  "archiveSize": "1.36 MB",
   "downloadUrl": "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz",
   "changelog": [
+    "BigDump: Added Truncate DB / Empty database before import, Truncate DB & Reimport on failed/completed jobs, TRUNCATE TABLE for CSV, and stream/block-comment fixes",
     "DDoS Protection Module under Security > DDoS Protection (Basic, Cloudflare, Strict + nftables + cross-IP login lockout)",
-    "Automatic DB migrations, nftables script/sudoers provisioning, and build-ID update detection",
-    "Nginx cross-vhost proxy_cache isolation fix for Apache-backed domains",
-    "PHP fileinfo auto-verification, Archive extractor progress, and Cache Manager stability fixes"
+    "Automatic DB migrations, commit-SHA cache-bypass updates, nftables provisioning, and build-ID update detection",
+    "Nginx cross-vhost proxy_cache isolation fix and PHP fileinfo auto-verification"
   ]
 }
