@@ -451,9 +451,18 @@ nginx -t && systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev
 # 4. Download and Install Pre-compiled Package
 step "[3/6] Downloading UltraOnePanel pre-compiled package"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR" /var/log/facezila /etc/facezila/ssl
-curl -k -fsSL "$RELEASE_URL" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "$RELEASE_URL"
+INSTALL_BUST="$(date +%s)"
+curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${INSTALL_BUST}" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-cache --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "${RELEASE_URL}?t=${INSTALL_BUST}"
 tar -xzf /tmp/ultraonepanel.tar.gz -C "$INSTALL_DIR"
 rm -f /tmp/ultraonepanel.tar.gz
+if [ -d "$INSTALL_DIR/dist" ] && [ ! -d "$INSTALL_DIR/frontend/dist" ]; then
+  mkdir -p "$INSTALL_DIR/frontend"
+  cp -r "$INSTALL_DIR/dist" "$INSTALL_DIR/frontend/dist"
+fi
+if [ -d "$INSTALL_DIR/whm-dist" ] && [ ! -d "$INSTALL_DIR/whm-frontend/dist" ]; then
+  mkdir -p "$INSTALL_DIR/whm-frontend"
+  cp -r "$INSTALL_DIR/whm-dist" "$INSTALL_DIR/whm-frontend/dist"
+fi
 
 # Deploy default skeleton files
 mkdir -p /etc/skel/public_html

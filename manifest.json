@@ -1,0 +1,14 @@
+{
+  "latestVersion": "1.4.0",
+  "latestBuild": "20261219-180640",
+  "releaseDate": "2026-12-19",
+  "minVersion": "1.0.0",
+  "archiveSize": "1.35 MB",
+  "downloadUrl": "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz",
+  "changelog": [
+    "DDoS Protection Module under Security > DDoS Protection (Basic, Cloudflare, Strict + nftables + cross-IP login lockout)",
+    "Automatic DB migrations, nftables script/sudoers provisioning, and build-ID update detection",
+    "Nginx cross-vhost proxy_cache isolation fix for Apache-backed domains",
+    "PHP fileinfo auto-verification, Archive extractor progress, and Cache Manager stability fixes"
+  ]
+}

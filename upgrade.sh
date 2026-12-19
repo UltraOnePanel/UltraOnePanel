@@ -25,25 +25,56 @@ BACKUP_FILE="$BACKUP_DIR/panel-code-$(date +%Y%m%d-%H%M%S).tar.gz"
 tar -czf "$BACKUP_FILE" -C "$INSTALL_DIR" server.bundle.js dist package.json 2>/dev/null || tar -czf "$BACKUP_FILE" -C "$INSTALL_DIR" src dist package.json 2>/dev/null || true
 echo -e "${GREEN}✓ Existing code backed up to: ${BACKUP_FILE}${NC}"
 
-# 2. Download latest release archive
+# 2. Download latest release archive (cache-busted for GitHub raw CDN)
 STAGE="$(mktemp -d)"
 echo "Downloading latest UltraOnePanel release package..."
-curl -k -fsSL "$RELEASE_URL" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "$RELEASE_URL"
+CACHE_BUST="$(date +%s)"
+curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${CACHE_BUST}" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-cache --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "${RELEASE_URL}?t=${CACHE_BUST}"
+tar -tzf "$STAGE/ultraonepanel.tar.gz" >/dev/null
 tar -xzf "$STAGE/ultraonepanel.tar.gz" -C "$STAGE"
 
 # 3. Replace application files safely (keeping .env, SSL, and data intact)
 echo "Deploying latest backend runtime and frontend interfaces..."
-rm -rf "$INSTALL_DIR/src" "$INSTALL_DIR/dist" "$INSTALL_DIR/whm-dist" "$INSTALL_DIR/frontend" "$INSTALL_DIR/whm-frontend"
+rm -rf "$INSTALL_DIR/src" "$INSTALL_DIR/dist" "$INSTALL_DIR/whm-dist" "$INSTALL_DIR/frontend" "$INSTALL_DIR/whm-frontend" "$INSTALL_DIR/templates" "$INSTALL_DIR/migrations"
 [ -f "$STAGE/server.bundle.js" ] && cp -f "$STAGE/server.bundle.js" "$INSTALL_DIR/"
 [ -f "$STAGE/server.js" ] && cp -f "$STAGE/server.js" "$INSTALL_DIR/"
+[ -f "$STAGE/version.json" ] && cp -f "$STAGE/version.json" "$INSTALL_DIR/" || true
 [ -d "$STAGE/src" ] && cp -r "$STAGE/src" "$INSTALL_DIR/" || true
 [ -d "$STAGE/templates" ] && cp -r "$STAGE/templates" "$INSTALL_DIR/" || true
 [ -d "$STAGE/migrations" ] && cp -r "$STAGE/migrations" "$INSTALL_DIR/" || true
 cp -r "$STAGE/package.json" "$INSTALL_DIR/"
 [ -f "$STAGE/package-lock.json" ] && cp "$STAGE/package-lock.json" "$INSTALL_DIR/"
-[ -d "$STAGE/dist" ] && cp -r "$STAGE/dist" "$INSTALL_DIR/dist" && cp -r "$STAGE/dist" "$INSTALL_DIR/frontend/dist" 2>/dev/null || true
-[ -d "$STAGE/whm-dist" ] && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-dist" && cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-frontend/dist" 2>/dev/null || true
+if [ -d "$STAGE/dist" ]; then
+  mkdir -p "$INSTALL_DIR/frontend"
+  cp -r "$STAGE/dist" "$INSTALL_DIR/dist"
+  cp -r "$STAGE/dist" "$INSTALL_DIR/frontend/dist"
+fi
+if [ -d "$STAGE/whm-dist" ]; then
+  mkdir -p "$INSTALL_DIR/whm-frontend"
+  cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-dist"
+  cp -r "$STAGE/whm-dist" "$INSTALL_DIR/whm-frontend/dist"
+fi
 sed -i 's|/src/server.js|/server.bundle.js|g' /etc/systemd/system/facezila.service 2>/dev/null || true
+
+# Sync demo panel instance if installed on this host
+if [ -d /opt/facezila-demo ]; then
+  rm -rf /opt/facezila-demo/src /opt/facezila-demo/dist /opt/facezila-demo/whm-dist /opt/facezila-demo/frontend /opt/facezila-demo/whm-frontend /opt/facezila-demo/templates /opt/facezila-demo/migrations
+  [ -f "$STAGE/server.bundle.js" ] && cp -f "$STAGE/server.bundle.js" /opt/facezila-demo/
+  [ -f "$STAGE/server.js" ] && cp -f "$STAGE/server.js" /opt/facezila-demo/
+  [ -f "$STAGE/version.json" ] && cp -f "$STAGE/version.json" /opt/facezila-demo/ || true
+  [ -d "$STAGE/templates" ] && cp -r "$STAGE/templates" /opt/facezila-demo/ || true
+  [ -d "$STAGE/migrations" ] && cp -r "$STAGE/migrations" /opt/facezila-demo/ || true
+  if [ -d "$STAGE/dist" ]; then
+    mkdir -p /opt/facezila-demo/frontend
+    cp -r "$STAGE/dist" /opt/facezila-demo/dist
+    cp -r "$STAGE/dist" /opt/facezila-demo/frontend/dist
+  fi
+  if [ -d "$STAGE/whm-dist" ]; then
+    mkdir -p /opt/facezila-demo/whm-frontend
+    cp -r "$STAGE/whm-dist" /opt/facezila-demo/whm-dist
+    cp -r "$STAGE/whm-dist" /opt/facezila-demo/whm-frontend/dist
+  fi
+fi
 
 # 4. Install or update upanel CLI command utility
 if [ -f "$STAGE/installer/upanel" ]; then
@@ -78,12 +109,15 @@ Defaults:/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
 ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
 EOF_DDOS_SUDO
 chmod 440 /etc/sudoers.d/ultraonepanel-ddos
-if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_tables.sql" ]; then
+if command -v mysql >/dev/null 2>&1 && [ -d "$INSTALL_DIR/migrations" ]; then
   DDOS_MYSQL_PWD=""
   if [ -f /www/server/panel/data/default.db ] && command -v sqlite3 >/dev/null 2>&1; then
     DDOS_MYSQL_PWD="$(sqlite3 /www/server/panel/data/default.db 'SELECT mysql_root FROM config LIMIT 1;' 2>/dev/null || true)"
   fi
-  MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
+  for sql_file in "$INSTALL_DIR"/migrations/*.sql; do
+    [ -f "$sql_file" ] || continue
+    MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$sql_file" >/dev/null 2>&1 || mysql < "$sql_file" >/dev/null 2>&1 || true
+  done
 fi
 
 # 6.3 Prevent global aaPanel proxy_cache cache_one cross-domain cache poisoning across Apache vhosts
@@ -295,6 +329,7 @@ fi
 echo "Restarting UltraOnePanel service..."
 systemctl daemon-reload 2>/dev/null || true
 systemctl restart facezila.service 2>/dev/null || true
+systemctl is-active --quiet facezila-demo.service 2>/dev/null && systemctl restart facezila-demo.service 2>/dev/null || true
 sleep 2
 
 if systemctl is-active --quiet facezila.service; then
