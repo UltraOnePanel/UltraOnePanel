@@ -1,12 +1,14 @@
 {
-  "latestVersion": "1.4.7",
-  "latestBuild": "20261219-193900",
+  "latestVersion": "1.4.8",
+  "latestBuild": "20261219-201738",
   "releaseDate": "2026-12-19",
   "minVersion": "1.0.0",
-  "archiveSize": "1.36 MB",
+  "archiveSize": "1.37 MB",
   "downloadUrl": "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz",
   "changelog": [
-    "BigDump: Added Truncate DB / Empty database before import, Truncate DB & Reimport on failed/completed jobs, TRUNCATE TABLE for CSV, and stream/block-comment fixes",
+    "Database Import: tick databases and truncate or drop their tables, with live progress and a Restart backend button when the backend is outdated",
+    "Database Import: resumable chunked uploads, new Direct stream method, and bounded memory for very large dumps",
+    "Database Import fixes: dumps with views, rows skipped after cancel and resume, and corrupted binary or non-UTF-8 data",
     "DDoS Protection Module under Security > DDoS Protection (Basic, Cloudflare, Strict + nftables + cross-IP login lockout)",
     "Automatic DB migrations, commit-SHA cache-bypass updates, nftables provisioning, and build-ID update detection",
     "Nginx cross-vhost proxy_cache isolation fix and PHP fileinfo auto-verification"
