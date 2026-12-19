@@ -331,10 +331,18 @@ elif command -v phpenmod >/dev/null 2>&1; then
   done
 fi
 
-# 8. Restart panel service
+# 8. Restart panel service (clear any stray non-systemd node listeners first so port 2083/2087 never EADDRINUSE)
 echo "Restarting UltraOnePanel service..."
 systemctl daemon-reload 2>/dev/null || true
-systemctl restart facezila.service 2>/dev/null || true
+systemctl stop facezila.service 2>/dev/null || true
+for p in 2083 2087; do
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k "${p}/tcp" >/dev/null 2>&1 || true
+  fi
+done
+pkill -f '/opt/facezila/(server(\.bundle)?\.js|src/server\.js)' 2>/dev/null || true
+sleep 1
+systemctl start facezila.service 2>/dev/null || systemctl restart facezila.service 2>/dev/null || true
 systemctl is-active --quiet facezila-demo.service 2>/dev/null && systemctl restart facezila-demo.service 2>/dev/null || true
 sleep 2
 
