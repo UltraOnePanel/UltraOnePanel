@@ -333,24 +333,56 @@ fi
 
 # 8. Restart panel service (clear any stray non-systemd node listeners first so port 2083/2087 never EADDRINUSE)
 echo "Restarting UltraOnePanel service..."
-systemctl daemon-reload 2>/dev/null || true
-systemctl stop facezila.service 2>/dev/null || true
-for p in 2083 2087; do
-  if command -v fuser >/dev/null 2>&1; then
-    fuser -k "${p}/tcp" >/dev/null 2>&1 || true
-  fi
-done
-pkill -f '/opt/facezila/(server(\.bundle)?\.js|src/server\.js)' 2>/dev/null || true
-sleep 1
-systemctl start facezila.service 2>/dev/null || systemctl restart facezila.service 2>/dev/null || true
-systemctl is-active --quiet facezila-demo.service 2>/dev/null && systemctl restart facezila-demo.service 2>/dev/null || true
-sleep 2
+trap '' HUP # keep going when this runs in the panel's own terminal
+UNIT=/etc/systemd/system/facezila.service
+NODE_BIN="$(command -v node)"
+if [ ! -f "$UNIT" ]; then
+  cat > "$UNIT" <<EOF_UNIT
+[Unit]
+Description=UltraOnePanel Hosting Control Panel
+After=network.target nginx.service mariadb.service postgresql.service
 
-if systemctl is-active --quiet facezila.service; then
+[Service]
+Type=simple
+User=root
+WorkingDirectory=$INSTALL_DIR
+ExecStart=$NODE_BIN $INSTALL_DIR/server.bundle.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+EOF_UNIT
+elif ! grep -qE "^ExecStart=.*$INSTALL_DIR/server(\.bundle)?\.js" "$UNIT"; then
+  sed -i -E "s|^ExecStart=.*|ExecStart=$NODE_BIN $INSTALL_DIR/server.bundle.js|; s|^WorkingDirectory=.*|WorkingDirectory=$INSTALL_DIR|" "$UNIT"
+fi
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable facezila.service >/dev/null 2>&1 || true
+systemctl reset-failed facezila.service 2>/dev/null || true
+# On start the new backend replaces any old panel process that still holds its ports.
+systemctl restart facezila.service 2>/dev/null || true
+systemctl is-active --quiet facezila-demo.service 2>/dev/null && systemctl restart facezila-demo.service 2>/dev/null || true
+
+WANT_BUILD="$(grep -oE '"build": *"[^"]+"' "$INSTALL_DIR/version.json" | cut -d'"' -f4 || true)"
+RUNNING_OK=0
+for _ in $(seq 1 20); do
+  sleep 2
+  HEALTH="$(curl -sk -m 3 https://127.0.0.1:2083/health || curl -s -m 3 http://127.0.0.1:2083/health || true)"
+  if [ -n "$WANT_BUILD" ] && [[ "$HEALTH" == *"\"build\":\"$WANT_BUILD\""* ]]; then RUNNING_OK=1; break; fi
+done
+
+if [ "$RUNNING_OK" -eq 1 ]; then
   echo -e "${GREEN}${BOLD}✓ UltraOnePanel successfully upgraded to the latest version!${NC}"
   echo ""
   /usr/local/bin/upanel info 2>/dev/null || true
 else
-  echo -e "${YELLOW}[WARN] Panel service did not start immediately. Checking logs...${NC}"
+  echo -e "${RED}[ERROR] The new version is installed, but port 2083 is not served by it. Details:${NC}"
+  echo "Health: ${HEALTH:-no answer}"
+  ss -ltnp 2>/dev/null | grep -E ':(2083|2087) ' || true
+  for pid in $(ss -ltnp 2>/dev/null | grep -E ':(2083|2087) ' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
+    ps -o pid,ppid,lstart,args -p "$pid" || true
+    cat "/proc/$pid/cgroup" 2>/dev/null || true
+  done
   journalctl -u facezila.service -n 25 --no-pager
 fi

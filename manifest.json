@@ -1,11 +1,14 @@
 {
-  "latestVersion": "1.4.8",
-  "latestBuild": "20261219-201738",
+  "latestVersion": "1.4.9",
+  "latestBuild": "20261219-202834",
   "releaseDate": "2026-12-19",
   "minVersion": "1.0.0",
   "archiveSize": "1.37 MB",
   "downloadUrl": "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz",
   "changelog": [
+    "Updates: the new backend replaces an old panel process that kept running after an update, and Restart Backend works with old versions",
+    "Root login: root can sign in with the real root password of the server, and the admin Terminal opens a full root shell in /root",
+    "Security: panel settings and secrets are no longer passed to terminal shells",
     "Database Import: tick databases and truncate or drop their tables, with live progress and a Restart backend button when the backend is outdated",
     "Database Import: resumable chunked uploads, new Direct stream method, and bounded memory for very large dumps",
     "Database Import fixes: dumps with views, rows skipped after cancel and resume, and corrupted binary or non-UTF-8 data",
