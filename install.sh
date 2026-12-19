@@ -532,7 +532,7 @@ elif [ -f "$INSTALL_DIR/src/templates/apply-ddos.sh" ]; then
 fi
 chmod 755 /usr/local/ultraonepanel/scripts/apply-ddos.sh 2>/dev/null || true
 cat > /etc/sudoers.d/ultraonepanel-ddos <<'EOF_DDOS_SUDO'
-Defaults:/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
+Defaults!/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
 ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
 EOF_DDOS_SUDO
 chmod 440 /etc/sudoers.d/ultraonepanel-ddos
