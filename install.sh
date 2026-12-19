@@ -530,12 +530,22 @@ Defaults:/usr/local/ultraonepanel/scripts/apply-ddos.sh !requiretty
 ALL ALL=(root) NOPASSWD: /usr/local/ultraonepanel/scripts/apply-ddos.sh
 EOF_DDOS_SUDO
 chmod 440 /etc/sudoers.d/ultraonepanel-ddos
-if command -v mysql >/dev/null 2>&1 && [ -f "$INSTALL_DIR/migrations/002_ddos_tables.sql" ]; then
+if command -v mysql >/dev/null 2>&1 && [ -d "$INSTALL_DIR/migrations" ]; then
   DDOS_MYSQL_PWD=""
   if [ -f /www/server/panel/data/default.db ] && command -v sqlite3 >/dev/null 2>&1; then
     DDOS_MYSQL_PWD="$(sqlite3 /www/server/panel/data/default.db 'SELECT mysql_root FROM config LIMIT 1;' 2>/dev/null || true)"
   fi
-  MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || mysql < "$INSTALL_DIR/migrations/002_ddos_tables.sql" >/dev/null 2>&1 || true
+  for sql_file in "$INSTALL_DIR"/migrations/*.sql; do
+    [ -f "$sql_file" ] || continue
+    MYSQL_PWD="$DDOS_MYSQL_PWD" mysql -uroot < "$sql_file" >/dev/null 2>&1 || mysql < "$sql_file" >/dev/null 2>&1 || true
+  done
+fi
+
+# Prevent global aaPanel proxy_cache cache_one cross-domain cache poisoning if present
+if [ -f /www/server/nginx/conf/proxy.conf ] && grep -qE '^\s*proxy_cache\s+cache_one\s*;' /www/server/nginx/conf/proxy.conf; then
+  sed -i -E 's|^(\s*proxy_cache\s+cache_one\s*;)|# \1\nproxy_cache_key "$scheme$host$request_uri";\nproxy_cache off;|' /www/server/nginx/conf/proxy.conf
+  rm -rf /www/server/nginx/proxy_cache_dir/* 2>/dev/null || true
+  /www/server/nginx/sbin/nginx -t -c /www/server/nginx/conf/nginx.conf >/dev/null 2>&1 && /www/server/nginx/sbin/nginx -s reload -c /www/server/nginx/conf/nginx.conf >/dev/null 2>&1 || true
 fi
 
 cat > /etc/systemd/system/facezila.service <<EOF
@@ -1128,7 +1138,8 @@ update_panel() {
 
   if [ "$update_success" -ne 1 ]; then
     echo -e "${YELLOW}Falling back to official GitHub upgrade script...${NC}"
-    curl -k -fsSL https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/upgrade.sh 2>/dev/null | bash || wget --no-check-certificate -qO- https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/upgrade.sh | bash || {
+    UPG_BUST="$(date +%s)"
+    curl -k -fsSL -H "Cache-Control: no-cache" "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/upgrade.sh?t=${UPG_BUST}" 2>/dev/null | bash || wget --no-cache --no-check-certificate -qO- "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/upgrade.sh?t=${UPG_BUST}" | bash || {
       echo -e "${RED}[ERROR] Update failed. Check your network or GitHub connectivity.${NC}"
       exit 1
     }
@@ -1137,7 +1148,7 @@ update_panel() {
 }
 
 show_version() {
-  cat /opt/facezila/version.json 2>/dev/null || echo '{"version":"1.3.0"}'
+  cat /opt/facezila/version.json 2>/dev/null || echo '{"version":"1.4.0"}'
 }
 
 reinstall_phpmyadmin() {
@@ -1256,6 +1267,9 @@ ln -sf /usr/local/bin/upanel /usr/local/bin/facezila
 systemctl daemon-reload
 systemctl enable --now facezila.service
 systemctl restart facezila.service
+if [ -f "${INSTALL_DIR}/server.bundle.js" ]; then
+  node "${INSTALL_DIR}/server.bundle.js" --ensure-apps >/dev/null 2>&1 || true
+fi
 
 # Display Final Completion Card
 echo -e "${CYAN}${BOLD}========================================================================${NC}"
