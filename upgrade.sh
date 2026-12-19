@@ -25,11 +25,17 @@ BACKUP_FILE="$BACKUP_DIR/panel-code-$(date +%Y%m%d-%H%M%S).tar.gz"
 tar -czf "$BACKUP_FILE" -C "$INSTALL_DIR" server.bundle.js dist package.json 2>/dev/null || tar -czf "$BACKUP_FILE" -C "$INSTALL_DIR" src dist package.json 2>/dev/null || true
 echo -e "${GREEN}✓ Existing code backed up to: ${BACKUP_FILE}${NC}"
 
-# 2. Download latest release archive (cache-busted for GitHub raw CDN)
+# 2. Download latest release archive (resolve exact commit SHA to bypass 5-min /main/ CDN cache)
 STAGE="$(mktemp -d)"
 echo "Downloading latest UltraOnePanel release package..."
 CACHE_BUST="$(date +%s)"
-curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${CACHE_BUST}" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-cache --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "${RELEASE_URL}?t=${CACHE_BUST}"
+GITHUB_REF="$(curl -fsSL -H "Cache-Control: no-cache" "https://api.github.com/repos/UltraOnePanel/UltraOnePanel/commits/main?t=${CACHE_BUST}" 2>/dev/null | grep -m1 '"sha"' | sed -E 's/.*"sha": *"([^"]+)".*/\1/' || true)"
+if [ -n "$GITHUB_REF" ] && [ "$RELEASE_URL" = "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz" ]; then
+  EFFECTIVE_RELEASE_URL="https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/${GITHUB_REF}/ultraonepanel-latest.tar.gz"
+else
+  EFFECTIVE_RELEASE_URL="${RELEASE_URL}?t=${CACHE_BUST}"
+fi
+curl -k -fsSL -H "Cache-Control: no-cache" "$EFFECTIVE_RELEASE_URL" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${CACHE_BUST}" -o "$STAGE/ultraonepanel.tar.gz" 2>/dev/null || wget --no-cache --no-check-certificate -qO "$STAGE/ultraonepanel.tar.gz" "${RELEASE_URL}?t=${CACHE_BUST}"
 tar -tzf "$STAGE/ultraonepanel.tar.gz" >/dev/null
 tar -xzf "$STAGE/ultraonepanel.tar.gz" -C "$STAGE"
 

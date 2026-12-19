@@ -452,7 +452,13 @@ nginx -t && systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev
 step "[3/6] Downloading UltraOnePanel pre-compiled package"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR" /var/log/facezila /etc/facezila/ssl
 INSTALL_BUST="$(date +%s)"
-curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${INSTALL_BUST}" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-cache --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "${RELEASE_URL}?t=${INSTALL_BUST}"
+GITHUB_REF="$(curl -fsSL -H "Cache-Control: no-cache" "https://api.github.com/repos/UltraOnePanel/UltraOnePanel/commits/main?t=${INSTALL_BUST}" 2>/dev/null | grep -m1 '"sha"' | sed -E 's/.*"sha": *"([^"]+)".*/\1/' || true)"
+if [ -n "$GITHUB_REF" ] && [ "$RELEASE_URL" = "https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/main/ultraonepanel-latest.tar.gz" ]; then
+  EFFECTIVE_RELEASE_URL="https://raw.githubusercontent.com/UltraOnePanel/UltraOnePanel/${GITHUB_REF}/ultraonepanel-latest.tar.gz"
+else
+  EFFECTIVE_RELEASE_URL="${RELEASE_URL}?t=${INSTALL_BUST}"
+fi
+curl -k -fsSL -H "Cache-Control: no-cache" "$EFFECTIVE_RELEASE_URL" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || curl -k -fsSL -H "Cache-Control: no-cache" "${RELEASE_URL}?t=${INSTALL_BUST}" -o /tmp/ultraonepanel.tar.gz 2>/dev/null || wget --no-cache --no-check-certificate -qO /tmp/ultraonepanel.tar.gz "${RELEASE_URL}?t=${INSTALL_BUST}"
 tar -xzf /tmp/ultraonepanel.tar.gz -C "$INSTALL_DIR"
 rm -f /tmp/ultraonepanel.tar.gz
 if [ -d "$INSTALL_DIR/dist" ] && [ ! -d "$INSTALL_DIR/frontend/dist" ]; then
